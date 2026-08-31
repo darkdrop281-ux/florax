@@ -1198,6 +1198,12 @@ export default function App() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [adminAuthed, setAdminAuthed] = useState(false);
   const [lastOrder, setLastOrder] = useState(null);
+  const [cartToast, setCartToast] = useState("");
+
+  // Keep every new page view at the top, including Checkout.
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: "smooth" });
+  }, [nav.view, nav.id, nav.category]);
 
   useEffect(() => {
     const link = document.createElement("link");
@@ -1214,6 +1220,9 @@ export default function App() {
       if (idx >= 0) { const copy = [...prev]; copy[idx] = { ...copy[idx], qty: copy[idx].qty + qty }; return copy; }
       return [...prev, { productId: product.id, qty, variant }];
     });
+    setCartToast(`${product.name} added to cart ✓`);
+    window.clearTimeout(window.__floraxCartToastTimer);
+    window.__floraxCartToastTimer = window.setTimeout(() => setCartToast(""), 2200);
   }
   function updateQty(item, qty) { setCart((prev) => prev.map((i) => (i.productId === item.productId && JSON.stringify(i.variant) === JSON.stringify(item.variant) ? { ...i, qty } : i))); }
   function removeItem(item) { setCart((prev) => prev.filter((i) => !(i.productId === item.productId && JSON.stringify(i.variant) === JSON.stringify(item.variant)))); }
@@ -1266,6 +1275,17 @@ export default function App() {
       {nav.view === "contact" && <ContactPage content={store.content} sendMessage={sendMessage} />}
       {nav.view === "admin" && !adminAuthed && <AdminLogin content={store.content} onLogin={() => setAdminAuthed(true)} />}
       {nav.view === "admin" && adminAuthed && <AdminDashboard store={store} setNav={setNav} onLogout={() => { setAdminAuthed(false); setNav({ view: "home" }); }} />}
+
+      {cartToast && (
+        <div role="status" aria-live="polite" style={{
+          position: "fixed", left: "50%", bottom: 26, transform: "translateX(-50%)", zIndex: 9999,
+          background: "#1B1812", color: "#F2ECE1", padding: "12px 18px", borderRadius: 6,
+          boxShadow: "0 10px 30px rgba(0,0,0,.22)", fontSize: 13, fontWeight: 600,
+          display: "flex", alignItems: "center", gap: 8, maxWidth: "calc(100vw - 32px)", textAlign: "center"
+        }}>
+          <Check size={15} /> {cartToast}
+        </div>
+      )}
 
       {!isAdmin && <Footer content={store.content} setNav={setNav} subscribe={subscribe} />}
     </div>
