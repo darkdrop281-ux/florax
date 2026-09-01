@@ -94,6 +94,22 @@ function useStore() {
       setProducts(p); setCategories(c); setOrders(o); setContent(ct); setDiscounts(d); setMessages(m); setSubscribers(s);
       setLoaded(true);
     })();
+    const refresh = async () => {
+      try {
+        const keys = ["florax:products","florax:categories","florax:orders","florax:content","florax:discounts","florax:messages","florax:subscribers"];
+        const vals = await Promise.all(keys.map(async (key) => { const r = await fetch(`/api/store?key=${encodeURIComponent(key)}`); if (!r.ok) throw new Error("refresh failed"); return r.json(); }));
+        const map = Object.fromEntries(keys.map((k,i)=>[k, vals[i]?.value]));
+        if (map["florax:products"]) setProducts(map["florax:products"]);
+        if (map["florax:categories"]) setCategories(map["florax:categories"]);
+        if (map["florax:orders"]) setOrders(map["florax:orders"]);
+        if (map["florax:content"]) setContent(map["florax:content"]);
+        if (map["florax:discounts"]) setDiscounts(map["florax:discounts"]);
+        if (map["florax:messages"]) setMessages(map["florax:messages"]);
+        if (map["florax:subscribers"]) setSubscribers(map["florax:subscribers"]);
+      } catch {}
+    };
+    window.addEventListener("florax:refresh", refresh);
+    return () => window.removeEventListener("florax:refresh", refresh);
   }, []);
 
   async function persist(key, value, setter) {
@@ -905,8 +921,8 @@ function AdminLogin({ content, onLogin }) {
       <p style={{ fontSize: 12.5, color: "#8A8270", marginBottom: 24 }}>FLORAX admin dashboard access.</p>
       <Input label="Password" type="password" value={pw} onChange={(e) => setPw(e.target.value)} />
       {err && <div style={{ color: "#8C3A2C", fontSize: 12, marginBottom: 10 }}>{err}</div>}
-      <Button variant="primary" full onClick={() => (pw === content.adminPassword ? onLogin() : setErr("Incorrect password"))}>Log In</Button>
-      <div style={{ fontSize: 11, color: "#B8AF9C", marginTop: 14 }}>Prototype default password: <b>{content.adminPassword}</b> — change it in Settings.</div>
+      <Button variant="primary" full onClick={async () => { setErr(""); try { const r = await fetch("/api/admin/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: pw }) }); const data = await r.json(); if (!r.ok) throw new Error(data.error || "Incorrect password"); onLogin(); } catch (e) { setErr(e.message || "Login failed"); } }}>Log In</Button>
+      <div style={{ fontSize: 11, color: "#B8AF9C", marginTop: 14 }}>Admin password is configured securely in your Vercel environment variables.</div>
     </div>
   );
 }
@@ -955,7 +971,13 @@ function AdminDashboard({ store, wishlistCount, setNav, onLogout }) {
   function blankProduct() { return { id: uid("p"), name: "New Product", category: categories[0]?.id || "", price: 0, salePrice: null, stock: 0, sold: false, description: "", features: [], fit: "", returnPolicy: content.returnInfo, images: [], variants: {}, rating: 0, reviews: [], featured: false, newArrival: true, bestSeller: false }; }
   function saveProduct(p) { const exists = products.find((x) => x.id === p.id); setProducts(exists ? products.map((x) => (x.id === p.id ? p : x)) : [...products, p]); setEditingProduct(null); }
   function deleteProduct(id) { if (confirm("Delete this product permanently?")) setProducts(products.filter((p) => p.id !== id)); }
-  function updateOrderStatus(id, status) { setOrders(orders.map((o) => (o.id === id ? { ...o, status } : o))); }
+  async function updateOrderStatus(id, status) {
+    try {
+      const r = await fetch("/api/order-status", { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify({ id, status }) });
+      const data = await r.json(); if (!r.ok) throw new Error(data.error || "Could not update order");
+      window.dispatchEvent(new CustomEvent("florax:refresh"));
+    } catch (e) { alert(e.message || "Could not update order"); }
+  }
   function addCategory() { if (!newCategory.trim()) return; setCategories([...categories, { id: uid("cat"), name: newCategory.trim() }]); setNewCategory(""); }
   function deleteCategory(id) { setCategories(categories.filter((c) => c.id !== id)); }
 
@@ -1050,7 +1072,26 @@ function AdminDashboard({ store, wishlistCount, setNav, onLogout }) {
             </div>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
               <Input label="Stock quantity" type="number" value={editingProduct.stock} onChange={(e) => setEditingProduct({ ...editingProduct, stock: Number(e.target.value) })} />
-              <Input label="Image URL (optional)" value={editingProduct.images?.[0] || ""} onChange={(e) => setEditingProduct({ ...editingProduct, images: [e.target.value] })} />
+              <div>
+                <div style={{ fontSize: 12, fontWeight: 600, color: "#1B1812", marginBottom: 6 }}>Product image</div>
+                <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+                  <input id="florax-product-image" type="file" accept="image/*" style={{ display: "none" }} onChange={async (e) => {
+                    const file = e.target.files?.[0]; if (!file) return;
+                    if (file.size > 5 * 1024 * 1024) { alert("Image must be 5MB or smaller."); e.target.value = ""; return; }
+                    const fd = new FormData(); fd.append("file", file);
+                    const btn = document.getElementById("florax-upload-label"); if (btn) btn.textContent = "Uploading…";
+                    try {
+                      const r = await fetch("/api/upload-image", { method: "POST", body: fd });
+                      const data = await r.json(); if (!r.ok) throw new Error(data.error || "Upload failed");
+                      setEditingProduct({ ...editingProduct, images: [...(editingProduct.images || []).filter(Boolean), data.url] });
+                    } catch (err) { alert(err.message || "Image upload failed"); }
+                    finally { if (btn) btn.textContent = "Upload Image"; e.target.value = ""; }
+                  }} />
+                  <label id="florax-upload-label" htmlFor="florax-product-image" style={{ display: "inline-flex", alignItems: "center", gap: 7, padding: "10px 14px", border: "1.5px solid #1B1812", borderRadius: 3, cursor: "pointer", fontSize: 12.5, fontWeight: 600 }}>📸 Upload Image</label>
+                  {editingProduct.images?.map((url, idx) => <div key={url + idx} style={{ position: "relative", width: 70, height: 70 }}><img src={url} alt="Product" style={{ width: "100%", height: "100%", objectFit: "cover", borderRadius: 4, border: "1px solid #DCD2BF" }} /><button type="button" onClick={() => setEditingProduct({ ...editingProduct, images: editingProduct.images.filter((_, i) => i !== idx) })} style={{ position: "absolute", top: -7, right: -7, border: "none", borderRadius: "50%", width: 20, height: 20, background: "#1B1812", color: "#fff", cursor: "pointer" }}>×</button></div>)}
+                </div>
+                <div style={{ fontSize: 10.5, color: "#8A8270", marginTop: 6 }}>JPG/PNG/WebP, up to 5MB. You can upload multiple photos.</div>
+              </div>
             </div>
             <TextArea label="Description" rows={4} value={editingProduct.description} onChange={(e) => setEditingProduct({ ...editingProduct, description: e.target.value })} />
             <Input label="Fit (optional)" value={editingProduct.fit || ""} onChange={(e) => setEditingProduct({ ...editingProduct, fit: e.target.value })} />
@@ -1228,24 +1269,19 @@ export default function App() {
   function removeItem(item) { setCart((prev) => prev.filter((i) => !(i.productId === item.productId && JSON.stringify(i.variant) === JSON.stringify(item.variant)))); }
   function toggleWish(id) { setWishlist((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id])); }
 
-  function placeOrder({ form, payment, items, subtotal, delivery, discount, total }) {
-    const order = {
-      id: "FLX-" + Math.random().toString(36).slice(2, 7).toUpperCase(),
-      date: new Date().toISOString(),
-      customer: { name: form.name, phone: form.phone, email: form.email, address: form.address, city: form.city, notes: form.notes },
-      items, subtotal, delivery, discount, total, payment, status: "New Order",
-    };
-    store.setOrders([...store.orders, order]);
-    const updatedProducts = store.products.map((p) => {
-      const inOrder = items.filter((i) => i.productId === p.id).reduce((s, i) => s + i.qty, 0);
-      if (!inOrder) return p;
-      const newStock = Math.max(0, p.stock - inOrder);
-      return { ...p, stock: newStock, sold: newStock === 0 ? true : p.sold };
-    });
-    store.setProducts(updatedProducts);
-    setLastOrder(order);
-    setCart([]);
-    setNav({ view: "confirmation" });
+  async function placeOrder({ form, payment, items, subtotal, delivery, discount, total }) {
+    try {
+      const r = await fetch("/api/order", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ form, payment, items, subtotal, delivery, discount, total }) });
+      const data = await r.json();
+      if (!r.ok) throw new Error(data.error || "Could not place order");
+      setLastOrder(data.order);
+      // Refresh the shared catalog/order state without writing from the customer browser.
+      window.dispatchEvent(new CustomEvent("florax:refresh"));
+      setCart([]);
+      setNav({ view: "confirmation" });
+    } catch (e) {
+      alert(e.message || "Could not place order. Please try again.");
+    }
   }
 
   function addReview(productId, review) {
@@ -1274,7 +1310,7 @@ export default function App() {
       {nav.view === "policies" && <PoliciesPage content={store.content} />}
       {nav.view === "contact" && <ContactPage content={store.content} sendMessage={sendMessage} />}
       {nav.view === "admin" && !adminAuthed && <AdminLogin content={store.content} onLogin={() => setAdminAuthed(true)} />}
-      {nav.view === "admin" && adminAuthed && <AdminDashboard store={store} setNav={setNav} onLogout={() => { setAdminAuthed(false); setNav({ view: "home" }); }} />}
+      {nav.view === "admin" && adminAuthed && <AdminDashboard store={store} setNav={setNav} onLogout={async () => { try { await fetch("/api/admin/logout", { method: "POST" }); } catch {} setAdminAuthed(false); setNav({ view: "home" }); }} />}
 
       {cartToast && (
         <div role="status" aria-live="polite" style={{
